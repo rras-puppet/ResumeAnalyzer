@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block content %}
+<div id="errorState" class="card" style="display:none;max-width:560px;margin:60px auto;">
+    <div class="card-body" style="text-align:center;padding:60px 24px;">
+        <p style="font-size:48px;margin-bottom:12px;">😞</p>
+        <p id="errorMessage" style="color:var(--text-secondary);margin-bottom:20px;"></p>
+        <a href="/" class="btn btn-primary">返回首页</a>
+    </div>
+</div>
+<div id="loadingState" class="loading">
+    <div class="spinner"></div>
+    <p style="color:var(--text-secondary);">正在生成分析结果...</p>
+</div>
+<div id="resultContent" style="display:none;">
+    <div class="card fade-in" style="margin-bottom:24px;">
+        <div class="card-header"><h2 class="section-title">候选人概览</h2></div>
+        <div class="card-body">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:14px;">
+                <div><strong>姓名：</strong><span id="candidateName">--</span></div>
+                <div><strong>职位：</strong><span id="candidateTitle">--</span></div>
+                <div><strong>工作年限：</strong><span id="candidateExp">--</span></div>
+                <div><strong>教育背景：</strong><span id="candidateEdu">--</span></div>
+            </div>
+            <div style="margin-top:20px;">
+                <strong style="font-size:14px;">技能清单</strong>
+                <div id="skillsList" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;"></div>
+            </div>
+        </div>
+    </div>
+    <div class="card fade-in" style="margin-bottom:24px;">
+        <div class="card-header"><h2 class="section-title">工作经历</h2></div>
+        <div class="card-body" id="workExpSection"><p style="color:var(--text-secondary);font-size:14px;">加载中...</p></div>
+    </div>
+    <div class="card fade-in" style="margin-bottom:24px;">
+        <div class="card-header"><h2 class="section-title">项目经验</h2></div>
+        <div class="card-body" id="projectsSection"><p style="color:var(--text-secondary);font-size:14px;">加载中...</p></div>
+    </div>
+    <div class="card fade-in" style="margin-bottom:24px;display:grid;grid-template-columns:1fr 1fr;gap:0;">
+        <div style="padding:20px 24px;border-right:1px solid var(--border);">
+            <h3 style="font-size:14px;font-weight:600;color:var(--success);margin-bottom:8px;">核心优势</h3>
+            <ul id="strengthsList" style="font-size:14px;padding-left:20px;color:var(--text-secondary);"></ul>
+        </div>
+        <div style="padding:20px 24px;">
+            <h3 style="font-size:14px;font-weight:600;color:var(--warning);margin-bottom:8px;">潜在短板</h3>
+            <ul id="gapsList" style="font-size:14px;padding-left:20px;color:var(--text-secondary);"></ul>
+        </div>
+    </div>
+    <div class="card fade-in" style="margin-bottom:32px;">
+        <div class="card-header">
+            <h2 class="section-title">面试题目</h2>
+            <p style="font-size:13px;color:var(--text-secondary);font-weight:400;margin-top:4px;">基于简历内容 AI 生成，按类别分组</p>
+        </div>
+        <div class="card-body" id="questionsSection"><p style="color:var(--text-secondary);font-size:14px;">加载中...</p></div>
+    </div>
+    <div style="text-align:center;margin-bottom:40px;"><a href="/" class="btn btn-primary">分析新简历</a></div>
+</div>
+<script>
+async function loadResult() {
+    const rid = {{ resume_id }};
+    const l = document.getElementById('loadingState');
+    const e = document.getElementById('errorState');
+    const r = document.getElementById('resultContent');
+    try {
+        const resp = await fetch('/api/result/' + rid);
+        if (!resp.ok) { const d = await resp.json(); throw new Error(d.detail || '获取失败'); }
+        render(await resp.json());
+        l.style.display = 'none';
+        r.style.display = 'block';
+    } catch (err) {
+        l.style.display='none'; e.style.display='block';
+        document.getElementById('errorMessage').textContent = err.message;
+    }
+}
+function render(d) {
+    const a = d.analysis;
+    document.getElementById('candidateName').textContent = a.name || '未知';
+    document.getElementById('candidateTitle').textContent = a.title || '未知';
+    document.getElementById('candidateExp').textContent = a.years_of_experience || '未知';
+    document.getElementById('candidateEdu').textContent = a.education || '未知';
+    const s = document.getElementById('skillsList');
+    s.innerHTML = '';
+    if (a.skills && a.skills.length) { a.skills.forEach(x => { const b = document.createElement('span'); b.className='badge badge-technical'; b.textContent=x; s.appendChild(b); }); }
+    else { s.innerHTML = '<span style="color:var(--text-secondary);font-size:14px;">未提取到技能信息</span>'; }
+    renderExp(a.work_experience);
+    renderProjects(a.projects);
+    const strL = document.getElementById('strengthsList'); strL.innerHTML = '';
+    (a.key_strengths||[]).forEach(x => { const l = document.createElement('li'); l.textContent = x; strL.appendChild(l); });
+    if(!(a.key_strengths||[]).length) strL.innerHTML = '<li style="list-style:none;">暂无</li>';
+    const gapL = document.getElementById('gapsList'); gapL.innerHTML = '';
+    (a.potential_gaps||[]).forEach(x => { const l = document.createElement('li'); l.textContent = x; gapL.appendChild(l); });
+    if(!(a.potential_gaps||[]).length) gapL.innerHTML = '<li style="list-style:none;">暂无</li>';
+    renderQuestions(d.questions||[]);
+}
+function renderExp(exps) {
+    const el = document.getElementById('workExpSection'); el.innerHTML = '';
+    if(!exps||!exps.length){ el.innerHTML='<p style="color:var(--text-secondary);font-size:14px;">未提取到工作经历</p>'; return; }
+    exps.forEach((exp,i) => {
+        const d = document.createElement('div');
+        d.style.cssText = 'margin-bottom:16px;'+(i>0?'padding-top:16px;border-top:1px solid var(--border);':'');
+        d.innerHTML = '<div style="font-weight:600;font-size:15px;">'+(exp.company||'')+' - '+(exp.role||'')+' <span style="font-weight:400;color:var(--text-secondary);">('+(exp.duration||'')+')</span></div>';
+        if(exp.key_responsibilities&&exp.key_responsibilities.length) d.innerHTML+='<ul style="margin-top:6px;font-size:14px;color:var(--text-secondary);padding-left:20px;">'+exp.key_responsibilities.map(r=>'<li>'+r+'</li>').join('')+'</ul>';
+        if(exp.tech_stack&&exp.tech_stack.length) d.innerHTML+='<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;">'+exp.tech_stack.map(t=>'<span class="badge badge-technical">'+t+'</span>').join('')+'</div>';
+        el.appendChild(d);
+    });
+}
+function renderProjects(projs) {
+    const el = document.getElementById('projectsSection'); el.innerHTML = '';
+    if(!projs||!projs.length){ el.innerHTML='<p style="color:var(--text-secondary);font-size:14px;">未提取到项目经验</p>'; return; }
+    projs.forEach((p,i) => {
+        const d = document.createElement('div');
+        d.style.cssText = 'margin-bottom:16px;'+(i>0?'padding-top:16px;border-top:1px solid var(--border);':'');
+        d.innerHTML = '<div style="font-weight:600;font-size:15px;">'+(p.name||'')+'</div>';
+        if(p.description) d.innerHTML+='<p style="margin-top:4px;font-size:14px;color:var(--text-secondary);">'+p.description+'</p>';
+        if(p.tech_stack&&p.tech_stack.length) d.innerHTML+='<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;">'+p.tech_stack.map(t=>'<span class="badge badge-technical">'+t+'</span>').join('')+'</div>';
+        el.appendChild(d);
+    });
+}
+function renderQuestions(qs) {
+    const el = document.getElementById('questionsSection'); el.innerHTML = '';
+    if(!qs.length){ el.innerHTML='<p style="color:var(--text-secondary);font-size:14px;">未生成题目</p>'; return; }
+    const tech = qs.filter(q=>q.category==='technical'), beh = qs.filter(q=>q.category==='behavioral');
+    if(tech.length) el.appendChild(qGroup('技术题','badge-technical',tech,'💻'));
+    if(beh.length) el.appendChild(qGroup('行为题','badge-behavioral',beh,'🤝'));
+}
+function qGroup(title,badgeClass,qs,icon) {
+    const c = document.createElement('div');
+    c.style.marginBottom='24px';
+    c.innerHTML='<h3 style="font-size:16px;font-weight:600;margin-bottom:12px;">'+icon+' '+title+' <span style="font-weight:400;font-size:13px;color:var(--text-secondary);">('+qs.length+' 题)</span></h3>';
+    qs.forEach((q,i)=>{
+        const cd = document.createElement('div');
+        cd.style.cssText='padding:16px;border:1px solid var(--border);border-radius:var(--radius);margin-bottom:10px;background:#fafbfc;';
+        const hdr = document.createElement('div');
+        hdr.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;';
+        const num = document.createElement('span');
+        num.style.cssText='font-size:13px;font-weight:600;color:var(--text-secondary);';
+        num.textContent='#'+(i+1); hdr.appendChild(num);
+        const cb = document.createElement('span');
+        cb.className='badge '+badgeClass; cb.textContent=q.category==='technical'?'技术':'行为'; hdr.appendChild(cb);
+        const db = document.createElement('span');
+        db.className='badge badge-'+(q.difficulty||'medium');
+        const diffMap={easy:'简单',medium:'中等',hard:'困难'};
+        db.textContent=diffMap[q.difficulty]||q.difficulty; hdr.appendChild(db);
+        if(q.topic_area){ const tp=document.createElement('span'); tp.style.cssText='font-size:12px;color:var(--text-secondary);margin-left:4px;'; tp.textContent='· '+q.topic_area; hdr.appendChild(tp); }
+        cd.appendChild(hdr);
+        const txt=document.createElement('p'); txt.style.cssText='font-size:14px;line-height:1.7;margin:0;';
+        txt.textContent=q.question_text; cd.appendChild(txt);
+        c.appendChild(cd);
+    });
+    return c;
+}
+loadResult();
+</script>
+{% endblock %}

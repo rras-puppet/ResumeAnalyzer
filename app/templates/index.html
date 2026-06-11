@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card" style="max-width: 560px; margin: 60px auto;">
+    <div class="card-header">
+        <h2 style="font-size: 20px; margin-bottom: 4px;">上传简历</h2>
+        <p style="font-size: 14px; color: var(--text-secondary); font-weight: 400;">支持 PDF、Word 格式，系统将自动分析并生成面试题目</p>
+    </div>
+    <div class="card-body">
+        <form id="uploadForm"
+              style="border: 2px dashed var(--border); border-radius: var(--radius); padding: 40px 24px; text-align: center; cursor: pointer;"
+              ondragover="this.style.borderColor='var(--primary)'; this.style.background='#eff6ff'; event.preventDefault();"
+              ondragleave="this.style.borderColor='var(--border)'; this.style.background='';"
+              ondrop="handleDrop(event)">
+            <div style="font-size: 48px; margin-bottom: 12px; color: var(--text-secondary);">📄</div>
+            <p style="margin-bottom: 8px; color: var(--text-secondary);">拖拽文件到此处，或</p>
+            <input type="file" id="fileInput" accept=".pdf,.docx" style="display: none;" onchange="handleFile(this.files[0])">
+            <button type="button" class="btn btn-primary" onclick="document.getElementById('fileInput').click()">选择文件</button>
+            <p id="fileName" style="margin-top: 12px; font-size: 13px; color: var(--text-secondary); display: none;"></p>
+        </form>
+        <div id="loading" class="loading" style="display: none;">
+            <div class="spinner"></div>
+            <p style="color: var(--text-secondary);">正在分析简历，请稍候...</p>
+            <p style="font-size: 13px; color: var(--text-secondary);">包括简历解析、AI 分析和题目生成</p>
+        </div>
+        <div id="error" style="display: none; margin-top: 16px; padding: 12px 16px; background: #fef2f2; border: 1px solid #fecaca; border-radius: var(--radius); color: var(--danger); font-size: 14px;"></div>
+    </div>
+</div>
+<script>
+let selectedFile = null;
+function handleDrop(e) {
+    e.preventDefault();
+    e.currentTarget.style.borderColor = 'var(--border)';
+    e.currentTarget.style.background = '';
+    const file = e.dataTransfer.files[0];
+    if (file) handleFile(file);
+}
+function handleFile(file) {
+    const valid = ['.pdf', '.docx'];
+    const ext = '.' + file.name.split('.').pop().toLowerCase();
+    if (!valid.includes(ext)) { showError('仅支持 PDF 和 Word (.docx) 格式'); return; }
+    selectedFile = file;
+    document.getElementById('fileName').style.display = 'block';
+    document.getElementById('fileName').textContent = '已选择: ' + file.name;
+    document.getElementById('error').style.display = 'none';
+    uploadFile(file);
+}
+async function uploadFile(file) {
+    const form = document.getElementById('uploadForm');
+    const loading = document.getElementById('loading');
+    const errorDiv = document.getElementById('error');
+    form.style.display = 'none';
+    loading.style.display = 'flex';
+    errorDiv.style.display = 'none';
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+        const resp = await fetch('/upload', { method: 'POST', body: formData });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || '上传失败');
+        window.location.href = '/result/' + data.resume_id;
+    } catch (err) {
+        loading.style.display = 'none';
+        form.style.display = 'block';
+        showError(err.message);
+    }
+}
+function showError(msg) {
+    const el = document.getElementById('error');
+    el.textContent = msg;
+    el.style.display = 'block';
+}
+</script>
+{% endblock %}
