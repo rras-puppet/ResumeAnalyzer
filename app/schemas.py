@@ -27,6 +27,7 @@ class QuestionItem(BaseModel):
     category: str
     difficulty: str
     topic_area: Optional[str] = None
+    answer_text: str = ""
 
 
 class ResumeResultResponse(BaseModel):

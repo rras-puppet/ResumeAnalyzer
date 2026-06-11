@@ -11,12 +11,13 @@ QUESTION_PROMPT = ChatPromptTemplate.from_messages([
     ("system", """你是一个专业的面试官。根据简历分析结果，为该候选人生成面试题目。
 
 要求：
-1. 题目的数量根据简历内容的丰富程度动态决定（至少3题，至多12题）
-2. 包含技术题和行为题两种类型
-3. 技术题针对简历中的技能栈、项目技术细节、架构选择等
-4. 行为题针对项目经历中的角色、团队协作、冲突处理、决策过程等
-5. 难度分为 easy / medium / hard，合理分布
-6. 所有题目使用中文
+1. 题目分成两类：HR 面和 技术面
+2. HR 面（category 为 "hr"）：考察职业规划、团队协作、沟通能力、离职动机、价值观匹配、自我认知等
+3. 技术面（category 为 "technical"）：针对技能栈、项目技术细节、架构设计、编码能力、系统设计等
+4. 每道题必须给出详细专业的参考答案（answer_text）
+5. 题目数量根据简历内容动态决定（至少4题，至多12题），HR 面和 技术面都要有
+6. 难度分为 easy / medium / hard，合理分布
+7. 所有题目和答案使用中文
 
 请严格按照以下 JSON 格式返回，不要包含任何额外文字：
 
@@ -25,9 +26,10 @@ QUESTION_PROMPT = ChatPromptTemplate.from_messages([
   "questions": [
     {{
       "question_text": "题目内容",
-      "category": "technical 或 behavioral",
+      "category": "hr",
       "difficulty": "easy / medium / hard",
-      "topic_area": "考察的技能或领域"
+      "topic_area": "考察的技能或领域",
+      "answer_text": "参考答案，详细专业的回答"
     }}
   ]
 }}
@@ -69,7 +71,7 @@ def generate_questions(analysis: dict, resume_id: int) -> list[dict]:
         api_key=api_key,
         model="deepseek-chat",
         temperature=0.3,
-        max_tokens=4096,
+        max_tokens=8192,
     )
 
     chain = QUESTION_PROMPT | llm
@@ -111,6 +113,7 @@ def generate_questions(analysis: dict, resume_id: int) -> list[dict]:
                 category=q["category"],
                 difficulty=q.get("difficulty", "medium"),
                 topic_area=q.get("topic_area", ""),
+                answer_text=q.get("answer_text", ""),
             )
             session.add(question)
         session.commit()

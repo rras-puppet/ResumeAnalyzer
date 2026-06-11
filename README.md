@@ -1,4 +1,4 @@
-# 简历分析系统 (Resume Analyzer)
+﻿# 简历分析系统 (Resume Analyzer)
 
 基于 LangChain + DeepSeek API 的智能简历分析工具。上传简历（PDF/Word），系统自动提取结构化信息并生成面试题目。
 
@@ -8,7 +8,7 @@
 - **AI 简历分析** — DeepSeek 大模型提取候选人信息：基本信息、技能清单、工作经历、项目经验、核心优势、潜在短板
 - **智能出题** — 根据简历内容动态生成面试题目，包含技术题和行为题，标注难度等级
 - **Web 界面** — 拖拽上传、实时分析、结构化的结果展示
-- **数据持久化** — SQLite 存储所有分析记录，支持历史回溯
+- **数据持久化** — 默认 PostgreSQL（可切换 SQLite）存储所有分析记录
 
 ## 技术栈
 
@@ -20,7 +20,8 @@
 | Web 框架 | FastAPI + Uvicorn |
 | 模板 | Jinja2 |
 | 文件解析 | pypdf (PDF) / python-docx (Word) |
-| 数据库 | SQLite + SQLAlchemy |
+| 数据库 | PostgreSQL（默认）/ SQLite（回退）|
+| ORM | SQLAlchemy 2.0 |
 
 ## 快速开始
 
@@ -29,6 +30,7 @@
 - Python 3.14+
 - `uv` 包管理器（推荐）或 `pip`
 - DeepSeek API Key
+- PostgreSQL 14+（使用 SQLite 可跳过）
 
 ### 安装
 
@@ -43,12 +45,43 @@ uv sync
 pip install -r requirements.txt
 ```
 
-### 配置
+### 数据库配置
 
-在项目根目录创建 `.env` 文件（已存在则跳过）：
+#### 方式一：PostgreSQL（默认）
+
+```bash
+# 1. 创建数据库（需要 PostgreSQL 运行中）
+psql -U postgres -c "CREATE DATABASE resume_analyzer;"
+
+# 2. 创建数据表
+psql -U postgres -d resume_analyzer -f sql/init.sql
+```
+
+#### 方式二：SQLite（本地开发）
+
+将 `.env` 中的注释取消：
 
 ```env
-DEEPSEEK_API_KEY="your-api-key-here"
+USE_SQLITE=1
+```
+
+### 配置环境变量
+
+在 `.env` 中配置以下参数（已预填默认值，按需修改）：
+
+```env
+# DeepSeek API Key（必需）
+DEEPSEEK_API_KEY="sk-your-key-here"
+
+# PostgreSQL 连接配置
+PG_HOST=localhost
+PG_PORT=5432
+PG_USER=postgres
+PG_PASSWORD=postgres
+PG_DATABASE=resume_analyzer
+
+# 设为 1 回退到 SQLite（本地开发）
+# USE_SQLITE=1
 ```
 
 ### 启动
@@ -69,10 +102,12 @@ uv run python run.py
 ├── run.py                  # 服务入口
 ├── main.py                 # CLI 入口（实验用）
 ├── pyproject.toml          # 项目元数据和依赖
-├── .env                    # API Key 配置
+├── .env                    # API Key + 数据库配置
+├── sql/
+│   └── init.sql                    # 数据库初始化脚本（建表 + 索引 + 注释）
 ├── app/
 │   ├── __init__.py
-│   ├── database.py         # SQLAlchemy 数据模型
+│   ├── database.py         # SQLAlchemy 数据模型（PG + SQLite）
 │   ├── schemas.py          # Pydantic 响应模型
 │   ├── resume_parser.py    # PDF/Word 文本提取
 │   ├── resume_analyzer.py  # LLM 简历结构化分析
@@ -143,35 +178,49 @@ uv run python run.py
 }
 ```
 
-## 数据模型
+## 数据库
 
-### resumes（简历记录）
+### 数据模型
+
+#### resumes（简历记录）
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| id | int | 主键 |
-| filename | str | 原文件名 |
-| file_type | str | pdf / docx |
-| uploaded_at | datetime | 上传时间 |
+| id | SERIAL | 主键 |
+| filename | VARCHAR(255) | 原文件名 |
+| file_type | VARCHAR(10) | pdf / docx |
+| uploaded_at | TIMESTAMP | 上传时间 |
 
-### analysis_results（分析结果）
+#### analysis_results（分析结果）
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| id | int | 主键 |
-| resume_id | int | 关联简历 ID |
-| name / title / years_of_experience | str | 基本信息 |
-| skills / key_strengths / potential_gaps | JSON array | 列表信息 |
-| work_experience / projects | JSON array | 结构化经历 |
-| education | str | 教育背景 |
+| id | SERIAL | 主键 |
+| resume_id | INTEGER FK | 关联简历 ID |
+| name / title / years_of_experience | VARCHAR | 基本信息 |
+| skills / key_strengths / potential_gaps | TEXT (JSON) | 列表信息 |
+| work_experience / projects | TEXT (JSON) | 结构化经历 |
+| education | TEXT | 教育背景 |
+| created_at | TIMESTAMP | 创建时间 |
 
-### questions（面试题目）
+#### questions（面试题目）
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| id | int | 主键 |
-| resume_id | int | 关联简历 ID |
-| question_text | str | 题目内容 |
-| category | str | technical / behavioral |
-| difficulty | str | easy / medium / hard |
-| topic_area | str | 考察领域 |
+| id | SERIAL | 主键 |
+| resume_id | INTEGER FK | 关联简历 ID |
+| question_text | TEXT | 题目内容 |
+| category | VARCHAR(20) | technical / behavioral |
+| difficulty | VARCHAR(10) | easy / medium / hard |
+| topic_area | VARCHAR(100) | 考察领域 |
+| created_at | TIMESTAMP | 创建时间 |
+
+### 切换数据库后端
+
+系统默认使用 **PostgreSQL**。如需在本地开发时使用 SQLite，设置环境变量：
+
+```env
+USE_SQLITE=1
+```
+
+代码自动检测，无需修改任何其他文件。SQLite 数据库文件生成在项目根目录 `resume_analysis.db`。
 
 ## 使用流程
 
@@ -191,5 +240,8 @@ A: AI 根据简历内容的丰富程度动态决定，通常在 3-12 题之间�
 **Q: API Key 在哪里获取？**
 A: 在 [DeepSeek 开放平台](https://platform.deepseek.com/) 注册获取。
 
-**Q: 数据存储在哪里？**
-A: 所有数据存储在项目根目录的 `resume_analysis.db` SQLite 文件中。
+**Q: 如何切换回 SQLite？**
+A: 在 `.env` 中设置 `USE_SQLITE=1` 即可。
+
+**Q: 数据库表如何创建？**
+A: 首次启动时会自动通过 SQLAlchemy 的 `create_all()` 创建。手动建表脚本见 `sql/` 目录。

@@ -118,9 +118,9 @@ function renderProjects(projs) {
 function renderQuestions(qs) {
     const el = document.getElementById('questionsSection'); el.innerHTML = '';
     if(!qs.length){ el.innerHTML='<p style="color:var(--text-secondary);font-size:14px;">未生成题目</p>'; return; }
-    const tech = qs.filter(q=>q.category==='technical'), beh = qs.filter(q=>q.category==='behavioral');
+    const tech = qs.filter(q=>q.category==='technical'), beh = qs.filter(q=>q.category==='hr');
     if(tech.length) el.appendChild(qGroup('技术题','badge-technical',tech,'💻'));
-    if(beh.length) el.appendChild(qGroup('行为题','badge-behavioral',beh,'🤝'));
+    if(beh.length) el.appendChild(qGroup('行为题','badge-hr',beh,'🤝'));
 }
 function qGroup(title,badgeClass,qs,icon) {
     const c = document.createElement('div');
@@ -144,6 +144,20 @@ function qGroup(title,badgeClass,qs,icon) {
         cd.appendChild(hdr);
         const txt=document.createElement('p'); txt.style.cssText='font-size:14px;line-height:1.7;margin:0;';
         txt.textContent=q.question_text; cd.appendChild(txt);
+        // Answer toggle
+        const ansBtn=document.createElement('button');
+        ansBtn.textContent='查看答案';
+        ansBtn.style.cssText='margin-top:10px;font-size:13px;color:var(--primary);background:none;border:1px solid var(--border);border-radius:4px;padding:4px 12px;cursor:pointer;';
+        ansBtn.onclick=function(){
+            const ansDiv=cd.querySelector('.answer-box');
+            if(ansDiv){ansDiv.style.display=ansDiv.style.display==='none'?'block':'none';}
+        };
+        cd.appendChild(ansBtn);
+        const ansDiv=document.createElement('div');
+        ansDiv.className='answer-box';
+        ansDiv.style.cssText='display:none;margin-top:10px;padding:12px;background:#f0f4ff;border-radius:6px;font-size:13px;line-height:1.7;color:var(--text);border:1px solid #dbeafe;';
+        ansDiv.textContent=q.answer_text||'暂无参考答案';
+        cd.appendChild(ansDiv);
         c.appendChild(cd);
     });
     return c;

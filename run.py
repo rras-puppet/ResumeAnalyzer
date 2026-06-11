@@ -137,6 +137,7 @@ async def get_result(resume_id: int):
                 "category": q.category,
                 "difficulty": q.difficulty,
                 "topic_area": q.topic_area or "",
+            "answer_text": q.answer_text or "",
             }
             for q in questions
         ]
