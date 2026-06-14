@@ -17,6 +17,8 @@ class Resume(Base):
     filename = Column(String(255), nullable=False)
     file_type = Column(String(10), nullable=False)
     uploaded_at = Column(DateTime, server_default=func.now())
+    status = Column(String(20), nullable=False, default="PENDING")
+    progress_message = Column(Text, nullable=True)
 
 
 class AnalysisResult(Base):

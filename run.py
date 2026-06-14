@@ -1,11 +1,12 @@
 import os
 import json
 import uuid
+import asyncio
 from pathlib import Path
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, File, UploadFile, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException, BackgroundTasks
+from fastapi.responses import HTMLResponse, StreamingResponse
 from starlette.requests import Request
 from jinja2 import Environment, FileSystemLoader
 
@@ -18,11 +19,11 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-# Direct Jinja2 - no Starlette wrapper
 _jinja_env = Environment(
     loader=FileSystemLoader(os.path.join(BASE_DIR, "app/templates")),
     autoescape=True,
 )
+
 
 def render_html(request: Request, name: str, **context) -> HTMLResponse:
     template = _jinja_env.get_template(name)
@@ -39,13 +40,52 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="简历分析系统", lifespan=lifespan)
 
 
-@app.get("/", response_class=HTMLResponse)
-async def index(request: Request):
-    return render_html(request, "index.html")
+# ── Background pipeline ─────────────────────────────────────────
 
+def _run_pipeline(
+    file_path: str,
+    filename: str,
+    resume_id: int,
+    file_type: str,
+    jd_text: str | None = None,
+) -> None:
+    """Synchronous pipeline executed in a thread pool."""
+    _update_status(resume_id, "PARSING", "正在解析简历文件...")
+    try:
+        resume_text = parse_resume(file_path)
+
+        _update_status(resume_id, "ANALYZING", "正在使用 AI 分析简历...")
+        analysis = analyze_resume(resume_text, resume_id, jd_text)
+
+        _update_status(resume_id, "GENERATING", "正在生成面试题目...")
+        generate_questions(analysis, resume_id)
+
+        _update_status(resume_id, "COMPLETED", "分析完成")
+    except Exception as e:
+        _update_status(resume_id, "FAILED", str(e))
+
+
+def _update_status(resume_id: int, status: str, message: str) -> None:
+    """Update the status and progress_message for a resume record."""
+    session = get_session()
+    try:
+        resume = session.get(Resume, resume_id)
+        if resume:
+            resume.status = status
+            resume.progress_message = message
+            session.commit()
+    finally:
+        session.close()
+
+
+# ── Upload (async, returns immediately) ─────────────────────────
 
 @app.post("/upload")
-async def upload_resume(file: UploadFile = File(...)):
+async def upload_resume(
+    file: UploadFile = File(...),
+    jd_text: str = Form(""),
+    background_tasks: BackgroundTasks = None,
+):
     if not file.filename:
         raise HTTPException(400, "未选择文件")
 
@@ -61,29 +101,70 @@ async def upload_resume(file: UploadFile = File(...)):
 
     session = get_session()
     try:
-        resume = Resume(filename=file.filename, file_type=ext.lstrip("."))
+        resume = Resume(
+            filename=file.filename,
+            file_type=ext.lstrip("."),
+            status="PENDING",
+            progress_message="文件已上传，等待处理...",
+        )
         session.add(resume)
         session.commit()
         resume_id = resume.id
     finally:
         session.close()
 
-    try:
-        resume_text = parse_resume(file_path)
-    except Exception as e:
-        raise HTTPException(500, f"简历解析失败: {str(e)}")
+    # Fire-and-forget in thread pool
+    asyncio.create_task(
+        asyncio.to_thread(
+            _run_pipeline, file_path, file.filename, resume_id, ext.lstrip("."), jd_text
+        )
+    )
 
-    try:
-        analysis = analyze_resume(resume_text, resume_id)
-    except Exception as e:
-        raise HTTPException(500, f"简历分析失败: {str(e)}")
+    return {"resume_id": resume_id, "filename": file.filename, "status": "pending"}
 
-    try:
-        generate_questions(analysis, resume_id)
-    except Exception as e:
-        raise HTTPException(500, f"题目生成失败: {str(e)}")
 
-    return {"resume_id": resume_id, "filename": file.filename, "status": "completed"}
+# ── SSE progress stream ─────────────────────────────────────────
+
+@app.get("/api/stream/{resume_id}")
+async def stream_progress(resume_id: int):
+    async def event_generator():
+        while True:
+            session = get_session()
+            try:
+                resume = session.get(Resume, resume_id)
+                if not resume:
+                    yield f"event: error\ndata: {json.dumps({'detail': '未找到该记录'})}\n\n"
+                    break
+
+                data = json.dumps({
+                    "status": resume.status,
+                    "message": resume.progress_message or "",
+                })
+                yield f"data: {data}\n\n"
+
+                if resume.status in ("COMPLETED", "FAILED"):
+                    break
+            finally:
+                session.close()
+
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+# ── Pages ────────────────────────────────────────────────────────
+
+@app.get("/", response_class=HTMLResponse)
+async def index(request: Request):
+    return render_html(request, "index.html")
 
 
 @app.get("/result/{resume_id}", response_class=HTMLResponse)
@@ -117,6 +198,20 @@ async def get_result(resume_id: int):
                 except (json.JSONDecodeError, TypeError):
                     return val or ""
 
+            # Extract JD matching data from analysis_json
+            _jd_data = {}
+            if analysis.analysis_json:
+                try:
+                    _parsed = json.loads(analysis.analysis_json)
+                    _jd_data = {
+                        "jd_match_score": _parsed.get("jd_match_score"),
+                        "match_highlights": _parsed.get("match_highlights", []),
+                        "match_gaps": _parsed.get("match_gaps", []),
+                        "hiring_recommendation": _parsed.get("hiring_recommendation", ""),
+                    }
+                except (json.JSONDecodeError, TypeError):
+                    pass
+
             analysis_data = {
                 "resume_id": analysis.resume_id,
                 "filename": resume.filename,
@@ -129,6 +224,9 @@ async def get_result(resume_id: int):
                 "education": analysis.education or "",
                 "key_strengths": safe_json_loads(analysis.key_strengths),
                 "potential_gaps": safe_json_loads(analysis.potential_gaps),
+                "status": resume.status,
+                "progress_message": resume.progress_message or "",
+                **_jd_data,
             }
 
         questions_data = [
@@ -137,7 +235,7 @@ async def get_result(resume_id: int):
                 "category": q.category,
                 "difficulty": q.difficulty,
                 "topic_area": q.topic_area or "",
-            "answer_text": q.answer_text or "",
+                "answer_text": q.answer_text or "",
             }
             for q in questions
         ]
@@ -147,6 +245,7 @@ async def get_result(resume_id: int):
             "filename": resume.filename,
             "analysis": analysis_data,
             "questions": questions_data,
+            "status": resume.status,
             "created_at": str(resume.uploaded_at) if resume.uploaded_at else "",
         }
     finally:

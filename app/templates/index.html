@@ -17,10 +17,17 @@
             <button type="button" class="btn btn-primary" onclick="document.getElementById('fileInput').click()">选择文件</button>
             <p id="fileName" style="margin-top: 12px; font-size: 13px; color: var(--text-secondary); display: none;"></p>
         </form>
+        <div id="jdSection" style="margin-top: 20px;">
+            <label for="jdText" style="font-size: 14px; font-weight: 500; display: block; margin-bottom: 6px;">
+                目标岗位描述 (JD) <span style="font-weight: 400; color: var(--text-secondary);">— 选填，填写后可进行人岗匹配打分</span>
+            </label>
+            <textarea id="jdText" rows="4" placeholder="请粘贴目标岗位描述，例如：&#10;岗位：高级 Python 后端工程师&#10;要求：3 年以上 Python 开发经验，熟悉 FastAPI、PostgreSQL、Docker..." 
+                      style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 14px; font-family: inherit; line-height: 1.6; resize: vertical;"></textarea>
+        </div>
         <div id="loading" class="loading" style="display: none;">
             <div class="spinner"></div>
-            <p style="color: var(--text-secondary);">正在分析简历，请稍候...</p>
-            <p style="font-size: 13px; color: var(--text-secondary);">包括简历解析、AI 分析和题目生成</p>
+            <p id="progressText" style="color: var(--text-secondary);">正在准备...</p>
+            <p style="font-size: 13px; color: var(--text-secondary);">简历解析 → AI 分析 → 题目生成</p>
         </div>
         <div id="error" style="display: none; margin-top: 16px; padding: 12px 16px; background: #fef2f2; border: 1px solid #fecaca; border-radius: var(--radius); color: var(--danger); font-size: 14px;"></div>
     </div>
@@ -47,17 +54,38 @@ function handleFile(file) {
 async function uploadFile(file) {
     const form = document.getElementById('uploadForm');
     const loading = document.getElementById('loading');
+    const progressText = document.getElementById('progressText');
     const errorDiv = document.getElementById('error');
     form.style.display = 'none';
     loading.style.display = 'flex';
     errorDiv.style.display = 'none';
     const formData = new FormData();
     formData.append('file', file);
+    formData.append('jd_text', document.getElementById('jdText').value.trim());
     try {
         const resp = await fetch('/upload', { method: 'POST', body: formData });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.detail || '上传失败');
-        window.location.href = '/result/' + data.resume_id;
+
+        // SSE progress stream
+        const evtSource = new EventSource('/api/stream/' + data.resume_id);
+        evtSource.onmessage = function (e) {
+            const state = JSON.parse(e.data);
+            progressText.textContent = state.message || state.status;
+            if (state.status === 'COMPLETED') {
+                evtSource.close();
+                window.location.href = '/result/' + data.resume_id;
+            } else if (state.status === 'FAILED') {
+                evtSource.close();
+                loading.style.display = 'none';
+                form.style.display = 'block';
+                showError(state.message || '分析失败');
+            }
+        };
+        evtSource.onerror = function () {
+            evtSource.close();
+            showError('连接中断，请刷新重试');
+        };
     } catch (err) {
         loading.style.display = 'none';
         form.style.display = 'block';

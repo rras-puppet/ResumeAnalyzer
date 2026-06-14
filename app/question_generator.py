@@ -1,40 +1,30 @@
-﻿import json
+import json
 import os
+from typing import TypeVar
+
 from dotenv import load_dotenv
 from langchain_deepseek import ChatDeepSeek
 from langchain_core.prompts import ChatPromptTemplate
+from pydantic import BaseModel
+
 from app.database import Question, get_session
+from app.schemas import InterviewQuestions
 
 load_dotenv()
 
 QUESTION_PROMPT = ChatPromptTemplate.from_messages([
-    ("system", """你是一个专业的面试官。根据简历分析结果，为该候选人生成面试题目。
+    ("system", """你是一位资深面试官。根据简历分析结果，为候选人生成高质量面试题库。
 
 要求：
-1. 题目分成两类：HR 面和 技术面
-2. HR 面（category 为 "hr"）：考察职业规划、团队协作、沟通能力、离职动机、价值观匹配、自我认知等
-3. 技术面（category 为 "technical"）：针对技能栈、项目技术细节、架构设计、编码能力、系统设计等
-4. 每道题必须给出详细专业的参考答案（answer_text）
-5. 题目数量根据简历内容动态决定（至少4题，至多12题），HR 面和 技术面都要有
-6. 难度分为 easy / medium / hard，合理分布
-7. 所有题目和答案使用中文
+1. 返回纯 JSON 字符串，严格匹配 JSON Schema，不要添加任何代码块标记或解释文字。
+2. 题目分类：technical（技术深度题/项目实战题）和 behavioral（行为面试题/软素质题）。
+3. 难度合理分布：easy / medium / hard。
+4. 数量 5-8 题，确保技术题和行为题都有覆盖。
+5. 每道题必须提供详细的参考答案（answer_text）。
+6. 使用中文出题。
 
-请严格按照以下 JSON 格式返回，不要包含任何额外文字：
-
-```json
-{{
-  "questions": [
-    {{
-      "question_text": "题目内容",
-      "category": "hr",
-      "difficulty": "easy / medium / hard",
-      "topic_area": "考察的技能或领域",
-      "answer_text": "参考答案，详细专业的回答"
-    }}
-  ]
-}}
-```"""),
-    ("human", """请根据以下简历分析结果生成面试题目：
+{_retry_hint}"""),
+    ("human", """请根据以下简历分析结果，为该候选人生成面试题目：
 
 ## 基本信息
 姓名：{name}
@@ -56,10 +46,64 @@ QUESTION_PROMPT = ChatPromptTemplate.from_messages([
 ## 核心优势
 {key_strengths}
 
-## 可能的短板
+## 潜在短板
 {potential_gaps}
-""")
+"""),
 ])
+
+T = TypeVar("T", bound=BaseModel)
+
+
+def _clean_json_response(content: str) -> str:
+    text = content.strip()
+    if text.startswith("```json"):
+        text = text[7:]
+    elif text.startswith("```"):
+        text = text[3:]
+    if text.endswith("```"):
+        text = text[:-3]
+    return text.strip()
+
+
+def _invoke_structured_with_retry(
+    llm: ChatDeepSeek,
+    prompt: ChatPromptTemplate,
+    model_class: type[T],
+    prompt_data: dict,
+    max_retries: int = 3,
+) -> T:
+    structured_llm = llm.with_structured_output(model_class, method="json_mode")
+    structured_chain = prompt | structured_llm
+    raw_chain = prompt | llm
+
+    for attempt in range(1, max_retries + 1):
+        try:
+            return structured_chain.invoke(prompt_data)
+        except Exception as e:
+            if attempt < max_retries:
+                prompt_data = {
+                    **prompt_data,
+                    "_retry_hint": (
+                        "【重试提示】上一次的返回格式有误，无法自动解析。\n"
+                        f"错误信息：{e}\n"
+                        "请严格返回符合 JSON Schema 的纯 JSON 字符串，"
+                        "不要包含任何代码块标记或额外文字。"
+                    ),
+                }
+                continue
+
+            try:
+                response = raw_chain.invoke(prompt_data)
+                cleaned = _clean_json_response(response.content)
+                return model_class.model_validate_json(cleaned)
+            except Exception as final_e:
+                raise ValueError(
+                    f"Failed to parse {model_class.__name__} after {max_retries} attempts:\n"
+                    f"  Last structured error: {e}\n"
+                    f"  Fallback error: {final_e}"
+                )
+
+    raise RuntimeError("Unreachable")
 
 
 def generate_questions(analysis: dict, resume_id: int) -> list[dict]:
@@ -74,13 +118,11 @@ def generate_questions(analysis: dict, resume_id: int) -> list[dict]:
         max_tokens=8192,
     )
 
-    chain = QUESTION_PROMPT | llm
-
     skills_text = "、".join(analysis.get("skills", [])) or "未提取"
     exp_text = _format_work_experience(analysis.get("work_experience", []))
     projects_text = _format_projects(analysis.get("projects", []))
 
-    response = chain.invoke({
+    prompt_data = {
         "name": analysis.get("name", "未知") or "未知",
         "title": analysis.get("title", "未知") or "未知",
         "years_of_experience": analysis.get("years_of_experience", "未知") or "未知",
@@ -90,19 +132,15 @@ def generate_questions(analysis: dict, resume_id: int) -> list[dict]:
         "education": analysis.get("education", "未提取") or "未提取",
         "key_strengths": "、".join(analysis.get("key_strengths", [])) or "未提取",
         "potential_gaps": "、".join(analysis.get("potential_gaps", [])) or "未提取",
-    })
+        "jd_text": analysis.get("jd_text", ""),
+        "_retry_hint": "",
+    }
 
-    content = response.content.strip()
-    if content.startswith("```json"):
-        content = content[7:]
-    if content.startswith("```"):
-        content = content[3:]
-    if content.endswith("```"):
-        content = content[:-3]
-    content = content.strip()
+    result = _invoke_structured_with_retry(
+        llm, QUESTION_PROMPT, InterviewQuestions, prompt_data, max_retries=3
+    )
 
-    result = json.loads(content)
-    questions = result.get("questions", [])
+    questions = [q.model_dump() for q in result.questions]
 
     session = get_session()
     try:

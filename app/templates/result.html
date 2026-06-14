@@ -12,6 +12,31 @@
     <p style="color:var(--text-secondary);">正在生成分析结果...</p>
 </div>
 <div id="resultContent" style="display:none;">
+    <!-- JD Match Dashboard -->
+    <div id="jdMatchDashboard" class="card fade-in" style="margin-bottom:24px;display:none;">
+        <div class="card-header"><h2 class="section-title">人岗匹配度</h2></div>
+        <div class="card-body">
+            <div style="display:flex;align-items:center;gap:24px;flex-wrap:wrap;">
+                <div style="text-align:center;flex-shrink:0;">
+                    <div id="matchScoreCircle" style="width:80px;height:80px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700;color:#fff;margin:0 auto;"></div>
+                    <p style="font-size:12px;color:var(--text-secondary);margin-top:6px;">匹配度</p>
+                </div>
+                <div style="flex:1;min-width:160px;">
+                    <p style="font-size:14px;margin-bottom:6px;"><strong>录用建议：</strong><span id="matchRecommendation" style="font-weight:600;"></span></p>
+                    <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:12px;">
+                        <div style="flex:1;min-width:140px;">
+                            <p style="font-size:13px;font-weight:600;color:var(--success);margin-bottom:4px;">✅ 匹配亮点</p>
+                            <ul id="matchHighlightsList" style="font-size:13px;color:var(--text-secondary);padding-left:18px;margin:0;"></ul>
+                        </div>
+                        <div style="flex:1;min-width:140px;">
+                            <p style="font-size:13px;font-weight:600;color:var(--warning);margin-bottom:4px;">⚠️ 匹配差距</p>
+                            <ul id="matchGapsList" style="font-size:13px;color:var(--text-secondary);padding-left:18px;margin:0;"></ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
     <div class="card fade-in" style="margin-bottom:24px;">
         <div class="card-header"><h2 class="section-title">候选人概览</h2></div>
         <div class="card-body">
@@ -73,6 +98,7 @@ async function loadResult() {
 }
 function render(d) {
     const a = d.analysis;
+    renderJdDashboard(a);
     document.getElementById('candidateName').textContent = a.name || '未知';
     document.getElementById('candidateTitle').textContent = a.title || '未知';
     document.getElementById('candidateExp').textContent = a.years_of_experience || '未知';
@@ -161,6 +187,31 @@ function qGroup(title,badgeClass,qs,icon) {
         c.appendChild(cd);
     });
     return c;
+}
+function renderJdDashboard(a) {
+    const el = document.getElementById('jdMatchDashboard');
+    if (a.jd_match_score === null || a.jd_match_score === undefined) {
+        el.style.display = 'none';
+        return;
+    }
+    el.style.display = 'block';
+    const score = a.jd_match_score;
+    const circle = document.getElementById('matchScoreCircle');
+    let color;
+    if (score >= 80) { color = '#059669'; }
+    else if (score >= 60) { color = '#d97706'; }
+    else { color = '#dc2626'; }
+    circle.style.background = color;
+    circle.textContent = score;
+    document.getElementById('matchRecommendation').textContent = a.hiring_recommendation || '暂无';
+    const hl = document.getElementById('matchHighlightsList');
+    hl.innerHTML = '';
+    (a.match_highlights||[]).forEach(function(x) { var l = document.createElement('li'); l.textContent = x; hl.appendChild(l); });
+    if (!(a.match_highlights||[]).length) hl.innerHTML = '<li style="list-style:none;">暂无匹配亮点</li>';
+    const gl = document.getElementById('matchGapsList');
+    gl.innerHTML = '';
+    (a.match_gaps||[]).forEach(function(x) { var l = document.createElement('li'); l.textContent = x; gl.appendChild(l); });
+    if (!(a.match_gaps||[]).length) gl.innerHTML = '<li style="list-style:none;">暂无匹配差距</li>';
 }
 loadResult();
 </script>
